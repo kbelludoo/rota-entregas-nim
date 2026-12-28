@@ -1,0 +1,358 @@
+import std/[strutils, math, sequtils]
+
+## Nenhum endereço de base fica no código: o lugar de início/fim é
+## preenchido pelo usuário e salvo só no aparelho dele.
+
+type
+  Parada* = object
+    codigo*: string
+    endereco*: string
+    cidade*: string ## lida do próprio endereço/foto; nunca cidade fixa assumida
+    prazo*: string ## data escrita na lista, quando houver
+    ar*: bool ## marca AR escrita na lista; prioridade só se ele configurar
+    caixa*: bool ## entrega normalmente em caixa
+    lat*: float
+    lon*: float
+    temCoord*: bool
+
+proc normalizarCodigo*(s: string): string =
+  s.strip().toUpperAscii().replace(" ", "").replace("-", "").replace("_", "")
+
+proc extrairCidade*(endereco: string): string =
+  ## Cidade vem escrita no endereço (foto/lista), ex.:
+  ## "Rua A, 100, Centro, Belo Horizonte - MG" ou "..., Contagem/MG".
+  var limpo = endereco.strip()
+  for sufixo in [", Brasil", " - Brasil", ",Brazil"]:
+    if limpo.toLowerAscii().endsWith(sufixo.toLowerAscii()):
+      limpo = limpo[0..<limpo.len - sufixo.len].strip()
+  # Formato Cidade/UF no fim
+  let barra = limpo.rfind('/')
+  if barra > 0 and limpo.len - barra == 3:
+    let antes = limpo[0..<barra]
+    let virgula = antes.rfind(',')
+    if virgula >= 0: return antes[virgula+1..^1].strip()
+  # Formato Cidade - UF no fim (UF = 2 letras)
+  let traco = limpo.rfind(" - ")
+  if traco > 0:
+    let uf = limpo[traco+3..^1].strip()
+    if uf.len == 2 and uf.allIt(it.isAlphaAscii()):
+      let antes = limpo[0..<traco]
+      let virgula = antes.rfind(',')
+      if virgula >= 0: return antes[virgula+1..^1].strip()
+      return antes.strip()
+  ""
+
+proc extrairCidadeUf*(endereco: string): string =
+  ## "Cidade - UF" lida do endereço; vazio quando a lista não disser.
+  var limpo = endereco.strip()
+  for sufixo in [", Brasil", " - Brasil", ",Brazil"]:
+    if limpo.toLowerAscii().endsWith(sufixo.toLowerAscii()):
+      limpo = limpo[0..<limpo.len - sufixo.len].strip()
+  let barra = limpo.rfind('/')
+  if barra > 0 and limpo.len - barra == 3:
+    let uf = limpo[barra+1..^1].strip().toUpperAscii()
+    let cidade = extrairCidade(endereco)
+    if cidade.len > 0 and uf.allIt(it.isAlphaAscii()):
+      return cidade & " - " & uf
+  let traco = limpo.rfind(" - ")
+  if traco > 0:
+    let uf = limpo[traco+3..^1].strip().toUpperAscii()
+    let cidade = extrairCidade(endereco)
+    if cidade.len > 0 and uf.len == 2 and uf.allIt(it.isAlphaAscii()):
+      return cidade & " - " & uf
+  ""
+
+proc consultaBase*(base: string, paradas: seq[Parada]): string =
+  ## Texto para localizar a base. Se a base não disser a cidade, usa a
+  ## cidade/UF lida da lista; sem cidade na lista, não inventa nenhuma.
+  result = base.strip()
+  if result.len == 0: return
+  if extrairCidade(result).len > 0: return
+  for p in paradas:
+    var referencia = extrairCidadeUf(p.endereco)
+    if referencia.len == 0: referencia = p.cidade.strip()
+    if referencia.len > 0:
+      if referencia.toLowerAscii() notin result.toLowerAscii():
+        result &= ", " & referencia
+      return
+
+proc nomeLugar*(endereco: string): string =
+  ## Nome da rua/lugar sem número, para reconhecer mesmo nome em lugares distintos.
+  var nome = endereco.split(',')[0].strip().toLowerAscii()
+  nome = nome.multiReplace(("rua ", ""), ("avenida ", ""), ("av. ", ""), ("av ", ""))
+  nome.splitWhitespace().filterIt(not it.allIt(it.isDigit())).join(" ")
+
+proc corrigirDigitosOcr(s: string): string =
+  ## OCR de foto de tela troca dígito por letra parecida (8 vira S/B, 0 vira O).
+  for c in s:
+    result.add case c
+      of 'O', 'Q', 'D': '0'
+      of 'I', 'L', '|': '1'
+      of 'Z': '2'
+      of 'S': '8'
+      of 'B': '8'
+      of 'G': '6'
+      else: c
+
+proc codigoOcrNaLinha(linha: string): string =
+  ## Código completo ou parcial terminando em BR, mesmo com troca de OCR
+  ## ou prefixo apagado pelo reflexo. Vazio quando não há código plausível.
+  for bruto in linha.splitWhitespace():
+    var t = ""
+    for c in bruto.toUpperAscii():
+      if c.isAlphaNumeric(): t.add c
+    if t.len < 8 or t.len > 13 or not t.endsWith("BR"): continue
+    let corpo = t[0..^3]
+    if corpo.len == 11 and corpo[0].isAlphaAscii() and corpo[1].isAlphaAscii():
+      let digitos = corrigirDigitosOcr(corpo[2..^1])
+      if digitos.allIt(it.isDigit()): return corpo[0..1] & digitos & "BR"
+    elif corpo.len >= 6:
+      var digitos = corrigirDigitosOcr(corpo)
+      # Prefixo cortado pelo reflexo pode sobrar uma letra (ex. W + dígitos).
+      if digitos.len > 6 and digitos[0].isAlphaAscii() and
+         digitos[1..^1].allIt(it.isDigit()):
+        digitos = digitos[1..^1]
+      if digitos.allIt(it.isDigit()): return digitos & "BR"
+  ""
+
+proc ehCodigoCorreio(token: string): bool =
+  token.len == 13 and token[0].isAlphaAscii() and token[1].isAlphaAscii() and
+    token[2..10].allIt(it.isDigit()) and token.endsWith("BR")
+
+proc extrairPrazo(bloco: string): string =
+  let baixo = bloco.toLowerAscii()
+  var i = baixo.find("prazo")
+  if i < 0: i = baixo.find("brazo")
+  if i < 0: return ""
+  var digitos = ""
+  for c in bloco[i..^1]:
+    if c.isDigit(): digitos.add c
+    elif c in {'S', 'B'} and digitos.len > 0: digitos.add '8'
+    elif c in {'O', 'Q'} and digitos.len > 0: digitos.add '0'
+    elif digitos.len > 0 and c notin {'/', '-', '.', ' '}:
+      if digitos.len >= 8: break
+      digitos = ""
+  if digitos.len >= 8:
+    return digitos[0..1] & "/" & digitos[2..3] & "/" & digitos[4..7]
+  ""
+
+proc ordemNaLinha(linha: string): string =
+  let baixo = linha.toLowerAscii()
+  let i = baixo.find("ordem")
+  if i < 0: return ""
+  for token in linha[i..^1].splitWhitespace():
+    let t = token.strip(chars = {':', ',', ';', '.'})
+    if t.len > 0 and t.allIt(it.isDigit()): return t
+  ""
+
+proc ehLinhaLoec(linha: string): bool =
+  let baixo = linha.toLowerAscii()
+  ("loec" in baixo or "lofc" in baixo or "l0ec" in baixo or
+   "ordem" in baixo) and linha.anyIt(it.isDigit())
+
+proc ehEnderecoOcr(linha: string): bool =
+  var baixo = linha.toLowerAscii().strip()
+  while baixo.len > 0 and not baixo[0].isAlphaAscii():
+    baixo = baixo[1..^1].strip()
+  if baixo.startsWith("rua ") or baixo.startsWith("tua ") or
+     baixo.startsWith("rus ") or baixo.startsWith("bus ") or
+     baixo.startsWith("avenida ") or baixo.startsWith("av. ") or
+     baixo.startsWith("av ") or baixo.startsWith("praça ") or
+     baixo.startsWith("praca ") or baixo.startsWith("alameda ") or
+     baixo.startsWith("estrada ") or baixo.startsWith("rodovia ") or
+     baixo.startsWith("travessa "):
+    return true
+  # Rua cortada pelo reflexo: nome da rua, número e bairro/cidade na linha.
+  ',' in baixo and baixo.anyIt(it.isDigit()) and
+    baixo.splitWhitespace().len >= 3 and "ordem" notin baixo
+
+proc extrairBlocosCorreio(texto: string): seq[Parada] =
+  ## Lista real em blocos, tolerante a OCR de foto de tela: código pode vir
+  ## parcial/trocado ou sumir; LOEC/Ordem ancora o bloco e o endereço manda.
+  var atual: Parada
+  var temAtual = false
+  var linhasEndereco: seq[string]
+  template fechar() =
+    if temAtual:
+      atual.endereco = linhasEndereco.join(" ").strip()
+      atual.cidade = extrairCidade(atual.endereco)
+      if atual.endereco.len >= 4:
+        if atual.codigo.len == 0: atual.codigo = "CONFERIR CÓDIGO"
+        result.add atual
+      atual = Parada(caixa: true)
+      temAtual = false
+    linhasEndereco.setLen(0)
+  for linhaBruta in texto.splitLines():
+    let linha = linhaBruta.strip()
+    if linha.len == 0: continue
+    let baixo = linha.toLowerAscii()
+    if baixo in ["seleção", "selecao", "baixas", "resumo"]: continue
+    let codigo = codigoOcrNaLinha(linha)
+    if codigo.len > 0 and not ehLinhaLoec(linha):
+      # Novo código depois de endereço fecha o bloco anterior; código que
+      # aparece antes do endereço só completa o bloco ancorado pelo LOEC.
+      if temAtual and linhasEndereco.len > 0: fechar()
+      if not temAtual:
+        atual = Parada(caixa: true); temAtual = true
+      if atual.codigo.len == 0 or atual.codigo.startsWith("CONFERIR"):
+        atual.codigo = codigo
+      continue
+    if ehLinhaLoec(linha):
+      let ordem = ordemNaLinha(linha)
+      if temAtual and linhasEndereco.len > 0:
+        fechar(); atual = Parada(caixa: true); temAtual = true
+      elif not temAtual:
+        atual = Parada(caixa: true); temAtual = true
+      if atual.codigo.len == 0 and ordem.len > 0:
+        atual.codigo = "CONFERIR CÓDIGO (ordem " & ordem & ")"
+      continue
+    if not temAtual: continue
+    if linha.replace(" ", "").toUpperAscii() in ["AR", "ARE", "ARA"]:
+      atual.ar = true
+      continue
+    if "prazo" in baixo or "brazo" in baixo:
+      let prazo = extrairPrazo(linha)
+      if prazo.len > 0: atual.prazo = prazo
+      continue
+    if "envelope" in baixo: atual.caixa = false
+    if ehEnderecoOcr(linha) or linhasEndereco.len > 0 or
+       "brasil" in baixo or "horizonte" in baixo:
+      # Continuação bairro/cidade quebrada pela tela entra no mesmo bloco,
+      # mas lixo curto sem letra não vira endereço.
+      if linha.anyIt(it.isAlphaAscii()):
+        linhasEndereco.add linha
+  fechar()
+
+proc lerParadas(texto: string): seq[Parada] =
+  ## Primeiro tenta o formato real em blocos; senão, uma entrega por linha:
+  ## CODIGO separador ENDERECO. Separadores: - | : ; tab ou 2+ espaços.
+  result = extrairBlocosCorreio(texto)
+  if result.len > 0: return
+  for linhaBruta in texto.splitLines():
+    let linha = linhaBruta.strip()
+    if linha.len < 5: continue
+    var codigo, endereco = ""
+    for sep in ["|", ";", "\t", " - ", " – ", ": "]:
+      let i = linha.find(sep)
+      if i > 0:
+        codigo = linha[0..<i].strip()
+        endereco = linha[i+sep.len..^1].strip()
+        break
+    if codigo.len == 0:
+      let partes = linha.splitWhitespace()
+      if partes.len >= 3 and partes[0].anyIt(it.isDigit()):
+        codigo = partes[0]
+        endereco = partes[1..^1].join(" ")
+    if codigo.len > 0 and endereco.len >= 4:
+      # Entrega normalmente em caixa; só não é caixa se a lista disser envelope.
+      let caixa = "envelope" notin endereco.toLowerAscii()
+      result.add Parada(codigo: codigo, endereco: endereco,
+                        cidade: extrairCidade(endereco), caixa: caixa)
+
+proc extrairParadas*(texto: string): seq[Parada] =
+  ## Deduplica telas sobrepostas: mesmo código completo ou mesmo endereço
+  ## normalizado. Dois pacotes na mesma casa (códigos completos diferentes)
+  ## não juntam; número diferente também não.
+  for p in lerParadas(texto):
+    let endereco = p.endereco.toLowerAscii().replace(',', ' ').replace('.', ' ').
+      splitWhitespace().join(" ")
+    let codigo = normalizarCodigo(p.codigo)
+    let completo = ehCodigoCorreio(codigo)
+    var i = -1
+    for j, q in result:
+      let codQ = normalizarCodigo(q.codigo)
+      let endQ = q.endereco.toLowerAscii().replace(',', ' ').replace('.', ' ').
+        splitWhitespace().join(" ")
+      if completo and codQ == codigo: i = j; break
+      if endereco.len > 0 and endQ == endereco and
+         not (completo and ehCodigoCorreio(codQ) and codQ != codigo):
+        i = j; break
+    if i < 0:
+      result.add p
+    else:
+      if completo and not ehCodigoCorreio(normalizarCodigo(result[i].codigo)):
+        result[i].codigo = p.codigo
+      result[i].ar = result[i].ar or p.ar
+      if result[i].prazo.len == 0: result[i].prazo = p.prazo
+
+proc distanciaKm*(a, b: Parada): float =
+  if not (a.temCoord and b.temCoord): return 0.0
+  let r = 6371.0
+  let dLat = degToRad(b.lat - a.lat)
+  let dLon = degToRad(b.lon - a.lon)
+  let h = sin(dLat/2)^2 + cos(degToRad(a.lat)) * cos(degToRad(b.lat)) * sin(dLon/2)^2
+  2 * r * arcsin(sqrt(h))
+
+proc escolherMaisPerto*(referencia: Parada, candidatos: seq[Parada]): Parada =
+  ## Mesmo nome de rua/lugar em mais de um ponto: fica o mais perto da referência
+  ## (base/ponto atual), nunca o distante só por ter o mesmo nome.
+  result = candidatos[0]
+  var melhor = Inf
+  for c in candidatos:
+    let d = distanciaKm(referencia, c)
+    if d < melhor:
+      melhor = d
+      result = c
+
+proc custoRota*(inicio: Parada, paradas: seq[Parada]): float =
+  var atual = inicio
+  for p in paradas:
+    result += distanciaKm(atual, p)
+    atual = p
+  result += distanciaKm(atual, inicio)
+
+proc doisOpt(inicio: Parada, rota: var seq[Parada]) =
+  if rota.len < 4: return
+  var melhorou = true
+  var voltas = 0
+  while melhorou and voltas < 30:
+    melhorou = false
+    inc voltas
+    for i in 0..<rota.len-1:
+      for j in i+1..<rota.len:
+        var candidata = rota
+        var a = i; var b = j
+        while a < b:
+          swap(candidata[a], candidata[b]); inc a; dec b
+        if custoRota(inicio, candidata) + 1e-9 < custoRota(inicio, rota):
+          rota = candidata
+          melhorou = true
+
+proc ordenarTrecho(inicio: Parada, itens: seq[Parada]): seq[Parada] =
+  var restantes = itens
+  var atual = inicio
+  while restantes.len > 0:
+    var melhor = 0
+    var melhorDist = Inf
+    for i, p in restantes:
+      # Distância manda: mesmo nome de rua/lugar não puxa a parada distante
+      # para frente da perto; a de mesmo nome mais perto entra primeiro.
+      let d = if p.temCoord and atual.temCoord: distanciaKm(atual, p) else: float(i)
+      if d < melhorDist:
+        melhorDist = d; melhor = i
+    atual = restantes[melhor]
+    result.add atual
+    restantes.delete(melhor)
+  doisOpt(inicio, result)
+
+proc ehPrioritaria*(p: Parada, codigosPrioritarios: seq[string]): bool =
+  ## Configurável: código completo, prefixo do código (ex. AE, BW) ou AR.
+  ## Nada é prioridade por padrão; só o que ele escrever no campo.
+  let codigo = normalizarCodigo(p.codigo)
+  for bruto in codigosPrioritarios:
+    let regra = normalizarCodigo(bruto)
+    if regra.len == 0: continue
+    if regra == "AR" and p.ar: return true
+    if codigo == regra: return true
+    if regra.len >= 2 and codigo.startsWith(regra): return true
+  false
+
+proc ordenarRota*(inicio: Parada, paradas: seq[Parada], codigosPrioritarios: seq[string]): seq[Parada] =
+  ## Prioritários primeiro (otimizados entre si), depois os demais; fim = início.
+  var primeiros, demais: seq[Parada]
+  for p in paradas:
+    if ehPrioritaria(p, codigosPrioritarios): primeiros.add p
+    else: demais.add p
+  result = ordenarTrecho(inicio, primeiros)
+  let partidaSegundo = if result.len > 0: result[^1] else: inicio
+  result.add ordenarTrecho(partidaSegundo, demais)

@@ -1,0 +1,44 @@
+# Rota de Entregas (Nim)
+
+Programa para entregador usar pelo celular por link, sem instalar aplicativo.
+
+**Link público:** https://rota-entregas-nim.vercel.app/
+
+## Como usa
+1. Informe o lugar de início; a rota termina no mesmo lugar. O campo fica salvo só no celular do usuário — nenhum endereço de base fica no código ou neste repositório.
+2. Informe a prioridade separada por vírgula, quando souber: `AR`, começo do código (ex. `AE`, `BW`) ou código completo. Nada é prioridade por padrão.
+3. Toque em **📷 Tirar foto** para abrir a câmera ou **🖼️ Escolher da galeria** para mandar várias telas de uma vez (os botões são separados porque no Android um campo só com seleção múltipla esconde a câmera; as fotos se acumulam com prévia e dá para tirar uma a uma ou limpar). Ou cole o texto. O formato real em blocos é reconhecido: código, `LOEC`/`Ordem Tms`, `AR` opcional, endereço e `Prazo`. Também aceita `CODIGO - endereço`, uma entrega por linha.
+4. Confira o texto lido da foto (o programa diz quantas entregas reconheceu) e toque em **Montar rota**.
+5. Abra cada parada no mapa pelo botão da lista ordenada.
+
+## Como funciona
+- Lógica de rota em Nim puro (`src/rota_core.nim`), compilada para JavaScript (`src/web_app.nim` -> `public/app.js`) para a página pública na Vercel; servidor local Nim em `src/rota_entregas.nim`.
+- Foto lida no próprio celular com Tesseract.js gratuito, sem chave e sem enviar a foto. Foto de tela é lida em três tentativas no celular (recorte colorido da tela ampliado, foto inteira e recorte com contraste leve) e fica a que reconhecer mais entregas; contraste forte apagava texto azul. O parser tolera código com dígito trocado pelo OCR, código parcial ou sumido pelo reflexo (ancora no LOEC/Ordem e marca para conferir) e rua cortada. Se tocar em Montar rota com foto escolhida e lista vazia, ele lê a foto antes. A revisão manual continua necessária.
+- Prazo e marca `AR` da lista são mostrados em cada parada; `AR` só vira prioridade se ele escrever `AR` no campo.
+- Endereços localizados pelo Nominatim/OpenStreetMap gratuito, sem chave; por isso a localização é pausada entre endereços e pode falhar sem cidade/UF.
+- A cidade vem escrita no próprio endereço da foto/lista (ex.: `Rua X, 100, Cidade - UF`); nenhuma cidade fixa é assumida. Ao localizar a base padrão/editada sem cidade, o programa usa a cidade/UF lida da lista; se a lista não disser, não inventa.
+- Entrega é normalmente em caixa (📦 na lista); só marca envelope se a lista disser envelope.
+- Mesmo nome de rua/lugar em mais de um ponto: a localização escolhe o candidato mais perto da base e, na ordem, a parada de mesmo nome mais perto entra antes da distante.
+- Ordenação: prioritários primeiro, depois vizinho mais próximo com melhoria 2-opt; distância mostrada é estimativa em linha reta, não tempo de trânsito.
+- Base, prioridades e lista ficam salvos no navegador do celular.
+
+## Publicar na Vercel
+Página estática em `public/` (PWA para salvar na tela inicial do celular).
+Reconstruir o JavaScript a partir do Nim: `nim js -d:danger --opt:size -o:public/app.js src/web_app.nim` e minificar o resultado (ex. `terser public/app.js -c -m -o public/app.js`) para caber no deploy direto.
+Na Vercel, importar este repositório; `vercel.json` já aponta a saída para `public/`.
+
+## Rodar local
+```sh
+nim c -d:release -o:rota-entregas src/rota_entregas.nim
+PORT=8090 ./rota-entregas
+```
+
+## Testes
+```sh
+nim c -r tests/test_rota.nim
+```
+
+## Limitações honestas
+- OCR de foto depende de luz/foco e precisa de revisão humana.
+- Geocodificação gratuita pode não achar endereço incompleto; confira a cidade escrita na lista.
+- Formato real da lista testado com texto equivalente anonimizado; nenhum dado de foto real fica no projeto ou no site. Falta ele informar o que tem prioridade.

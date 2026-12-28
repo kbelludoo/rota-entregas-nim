@@ -1,0 +1,140 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111111">
+<title>Rota de Entregas</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg">
+<style>body{font-family:system-ui;margin:0;background:#111;color:#eee}main{max-width:720px;margin:auto;padding:16px}
+label{display:block;margin:14px 0 6px;font-weight:700}input,textarea,button{width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:1px solid #444;font-size:17px}
+input,textarea{background:#1c1c1c;color:#eee}button{background:#16a34a;color:white;border:0;font-weight:800;margin-top:14px}
+button.sec{background:#333}.card{background:#1c1c1c;border:1px solid #333;border-radius:14px;padding:14px;margin:10px 0}
+a{color:#4ade80;font-weight:800}.muted{color:#aaa;font-size:14px}.prio{border-color:#eab308}
+.foto-botoes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.foto-btn{display:block;margin:0;padding:16px 8px;border-radius:12px;background:#16a34a;color:#fff;
+ font-weight:800;font-size:17px;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.foto-btn.sec{background:#333}
+input.oculto{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;padding:0;border:0}
+#previas{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;margin-top:10px}
+.foto-item{position:relative}.foto-item img{width:100%;height:96px;object-fit:cover;border-radius:10px;display:block}
+.foto-item button{position:absolute;top:4px;right:4px;width:34px;height:34px;padding:0;margin:0;
+ border-radius:50%;background:rgba(0,0,0,.75);font-size:18px;line-height:1}</style></head>
+<body><main><h1>🚚 Rota de Entregas</h1>
+<p class="muted">Foto é lida no próprio celular e não sai dele. Confira o texto antes de ordenar. Salve este link na tela inicial.</p>
+<label for="base">Onde você começa e termina (fica salvo só neste celular)</label><input id="base" placeholder="Ex.: endereço da base ou da sua casa">
+<label for="prio">Prioridade (separada por vírgula): AR, começo do código ou código completo</label><input id="prio" placeholder="Ex.: AR, AE, BW">
+<label>Foto(s) da lista — tire agora ou escolha várias telas</label>
+<!-- Android: um campo só com "multiple" esconde a câmera. Botões separados:
+     câmera abre direto (capture), galeria aceita várias sem capture. -->
+<div class="foto-botoes">
+<label class="foto-btn" for="fotoCamera">📷 Tirar foto</label>
+<label class="foto-btn sec" for="fotoGaleria">🖼️ Escolher da galeria</label>
+</div>
+<input id="fotoCamera" class="oculto" type="file" accept="image/*" capture="environment">
+<input id="fotoGaleria" class="oculto" type="file" accept="image/*" multiple>
+<p id="fotoInfo" class="muted" role="status">Nenhuma foto ainda. Tire uma foto da lista ou escolha da galeria; pode juntar várias telas.</p>
+<div id="previas"></div>
+<button class="sec" id="limparFotos" style="display:none">Limpar fotos</button>
+<button class="sec" id="ler">Ler foto(s)</button>
+<label for="lista">Lista lida — confira e corrija antes de montar</label>
+<textarea id="lista" rows="10" placeholder="Cole a lista em blocos ou código - endereço, uma entrega por linha"></textarea>
+<button id="montar">Montar rota</button><p id="status" class="muted" role="status"></p><div id="resultado"></div>
+</main>
+<script src="app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+for(const id of ['prio','lista']){$(id).value=localStorage.getItem('rota-'+id)||'';$(id).addEventListener('input',()=>localStorage.setItem('rota-'+id,$(id).value))}
+// Base vem só do que já estiver salvo neste aparelho; nada no código.
+$('base').value=localStorage.getItem('rota-base')||'';
+$('base').addEventListener('input',()=>localStorage.setItem('rota-base',$('base').value));
+function canvasFoto(img,sx,sy,sw,sh,contraste){const escala=2400/sw;
+ const c=document.createElement('canvas');c.width=Math.round(sw*escala);c.height=Math.round(sh*escala);
+ const x=c.getContext('2d');x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+ x.drawImage(img,sx,sy,sw,sh,0,0,c.width,c.height);
+ if(contraste){const d=x.getImageData(0,0,c.width,c.height),q=d.data;
+  for(let i=0;i<q.length;i+=4){let g=0.299*q[i]+0.587*q[i+1]+0.114*q[i+2];
+   g=Math.max(0,Math.min(255,(g-128)*1.2+128));q[i]=q[i+1]=q[i+2]=g}
+  x.putImageData(d,0,0)}
+ return c}
+async function variantesFoto(f){const img=await createImageBitmap(f);const w=img.width,h=img.height;
+ // Foto de outro celular: recorte colorido da tela lê melhor que contraste
+ // forte (que apaga texto azul). Print direto: foto inteira. Tenta as três
+ // leituras e fica com a que reconhecer mais entregas.
+ return [
+  canvasFoto(img,w*0.145,h*0.105,w*0.71,h*0.85,false),
+  canvasFoto(img,0,0,w,h,false),
+  canvasFoto(img,w*0.145,h*0.105,w*0.71,h*0.85,true)]}
+let fotos=[]; // {file,url} acumuladas da câmera e da galeria
+function mostrarFotos(){const caixa=$('previas');caixa.innerHTML='';
+ fotos.forEach((f,i)=>{const item=document.createElement('div');item.className='foto-item';
+  const img=document.createElement('img');img.src=f.url;img.alt='Prévia da foto '+(i+1);
+  const tirar=document.createElement('button');tirar.type='button';tirar.textContent='×';
+  tirar.setAttribute('aria-label','Tirar foto '+(i+1));
+  tirar.onclick=()=>{URL.revokeObjectURL(f.url);fotos.splice(i,1);mostrarFotos()};
+  item.append(img,tirar);caixa.append(item)});
+ $('fotoInfo').textContent=fotos.length?(fotos.length+' foto(s) pronta(s). Pode tirar/escolher outra tela ou tocar em Ler foto(s).')
+  :'Nenhuma foto ainda. Tire uma foto da lista ou escolha da galeria; pode juntar várias telas.';
+ $('limparFotos').style.display=fotos.length?'block':'none'}
+function adicionarFotos(lista){
+ const novas=[...lista].filter(f=>f.type.startsWith('image/')||/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+ if(!novas.length){$('status').textContent='Isso não é foto. Tire uma foto ou escolha imagem da galeria.';return}
+ for(const file of novas)fotos.push({file,url:URL.createObjectURL(file)});
+ mostrarFotos();
+ $('status').textContent=fotos.length+' foto(s) escolhida(s). Toque em Ler foto(s) ou Montar rota.'}
+for(const id of ['fotoCamera','fotoGaleria'])
+ $(id).addEventListener('change',e=>{adicionarFotos(e.target.files);e.target.value=''});
+$('limparFotos').onclick=()=>{for(const f of fotos)URL.revokeObjectURL(f.url);fotos=[];mostrarFotos()};
+async function lerFotos(){const fs=fotos.map(f=>f.file);
+ if(!fs.length){alert('Tire uma foto ou escolha da galeria');return false}
+ if(typeof Tesseract==='undefined'){$('status').textContent='Leitor de foto não carregou. Confira a internet e recarregue a página.';return false}
+ let texto='';let worker=null;
+ try{$('status').textContent='Preparando leitor de foto no celular...';
+  worker=await Tesseract.createWorker('por');
+  await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
+  for(let i=0;i<fs.length;i++){let melhor=null;
+   const variantes=await variantesFoto(fs[i]);
+   for(let v=0;v<variantes.length;v++){
+    $('status').textContent='Lendo foto '+(i+1)+' de '+fs.length+', tentativa '+(v+1)+' de '+variantes.length+'...';
+    const r=await worker.recognize(variantes[v]);
+    const n=JSON.parse(rotaExtrair(r.data.text)).length;
+    const pontos=n*1000+(r.data.confidence||0);
+    if(!melhor||pontos>melhor.pontos)melhor={texto:r.data.text,n,pontos}}
+   texto+=(texto?'\n':'')+melhor.texto}
+  $('lista').value=texto;$('lista').dispatchEvent(new Event('input'));
+  const n=JSON.parse(rotaExtrair(texto)).length;
+  $('status').textContent=n?('Foto lida: '+n+' entrega(s) reconhecida(s). Confira código, endereço e prazo; corrija o que o reflexo apagou.')
+   :'Foto lida, mas nenhuma entrega reconhecida. Aproxime, tire o reflexo da tela ou cole o texto.';
+  return n>0}
+ catch(e){console.error(e);$('status').textContent='Não consegui ler a foto ('+(e&&e.message?e.message:e)+'). Confira a internet ou cole a lista.';return false}
+ finally{if(worker)await worker.terminate().catch(()=>{})}}
+$('ler').onclick=lerFotos;
+function dist(a,b){const R=6371,d=x=>x*Math.PI/180;
+ const h=Math.sin(d(b.lat-a.lat)/2)**2+Math.cos(d(a.lat))*Math.cos(d(b.lat))*Math.sin(d(b.lon-a.lon)/2)**2;
+ return 2*R*Math.asin(Math.sqrt(h))}
+async function geo(end,ref){const u='https://nominatim.openstreetmap.org/search?format=json&limit=5&q='+encodeURIComponent(end);
+ const r=await fetch(u,{headers:{'Accept-Language':'pt-BR'}});if(!r.ok)throw new Error('geo');
+ const j=await r.json();if(!j.length)return null;
+ const cs=j.map(x=>({lat:+x.lat,lon:+x.lon}));
+ // Mesmo nome em mais de um lugar: fica o mais perto da base, nunca o distante.
+ return ref?cs.sort((a,b)=>dist(ref,a)-dist(ref,b))[0]:cs[0]}
+$('montar').onclick=async()=>{const baseTxt=$('base').value.trim();if(!baseTxt)return alert('Informe onde começa e termina');
+ if(!$('lista').value.trim()&&fotos.length)await lerFotos();
+ const paradas=JSON.parse(rotaExtrair($('lista').value));
+ if(!paradas.length)return alert('Nenhuma entrega reconhecida. Confira o texto da lista.');
+ $('status').textContent='Localizando endereços...';
+ try{
+  const baseConsulta=rotaConsultaBase(baseTxt,$('lista').value);
+  const base=await geo(baseConsulta);if(!base)return alert('Não achei o lugar inicial. Confira a cidade escrita no endereço.');
+  for(const p of paradas){const c=await geo(p.endereco,base);
+   if(c){p.lat=c.lat;p.lon=c.lon;p.temCoord=true}
+   await new Promise(r=>setTimeout(r,1100))}
+  const prio=$('prio').value.split(',').map(s=>s.trim()).filter(Boolean);
+  const out=JSON.parse(rotaOrdenar(JSON.stringify({baseTexto:baseTxt,baseLat:base.lat,baseLon:base.lon,prioritarios:prio,paradas})));
+  let html='';
+  out.rota.forEach((p,i)=>{const mapa='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(p.endereco);
+   html+=`<div class="card ${p.prioridade?'prio':''}"><b>${i+1}. ${esc(p.codigo)}</b>${p.ar?' · AR':''}${p.prioridade?' ⭐ prioridade':''}${p.prazo?' · prazo '+esc(p.prazo):''}<br>${esc(p.endereco)}${p.cidade?' · '+esc(p.cidade):''} · ${p.caixa?'📦 caixa':'envelope'}<br><span class="muted">${p.temCoord?'≈ '+p.distanciaAnteriorKm.toFixed(1)+' km do ponto anterior':'endereço não localizado — confira a cidade escrita na lista'}</span><br><a href="${mapa}" target="_blank" rel="noopener">Abrir no mapa</a></div>`});
+  html+=`<div class="card"><b>Fim: voltar para ${esc(baseTxt)}</b><br><span class="muted">Volta ≈ ${out.voltaKm.toFixed(1)} km · total estimado em linha reta: ${out.totalKm.toFixed(1)} km</span></div>`;
+  $('resultado').innerHTML=html;$('status').textContent='Rota pronta: '+out.rota.length+' paradas, termina onde começou.';
+ }catch(e){$('status').textContent='Falhou localizar endereços. Confira a internet e tente de novo.'}};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
