@@ -55,3 +55,20 @@ suite "mini IA rota":
     writeFile(log, conteudo & "linha corrompida pesos=zz\n")
     check carregarMiniIaRota(log).pesos == ia.pesos
     removeFile(log)
+  test "loop ligado: ordenarRota grava log no nucleo Nim":
+    let dir = getTempDir() / "mini_ia_loop_rota"
+    createDir(dir)
+    removeFile(dir / "mini_ia.log")
+    let cwd = getCurrentDir()
+    setCurrentDir(dir)
+    let base = Parada(codigo: "BASE", lat: 0, lon: 0, temCoord: true)
+    var paradas: seq[Parada]
+    for i in 1 .. 12:
+      paradas.add(Parada(codigo: "P" & $i,
+        lat: float(i mod 3) * 0.05, lon: float(i) * 0.02, temCoord: true))
+    let r = ordenarRota(base, paradas, @[])
+    setCurrentDir(cwd)
+    check r.len == 12
+    check fileExists(dir / "mini_ia.log")
+    check readFile(dir / "mini_ia.log").contains("ajuste=0")
+    removeFile(dir / "mini_ia.log")

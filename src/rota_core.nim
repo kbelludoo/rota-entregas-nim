@@ -340,15 +340,22 @@ proc ordenarTrecho(inicio: Parada, itens: seq[Parada]): seq[Parada] =
   var semCoord = 0
   for p in itens:
     if not p.temCoord: inc semCoord
-  let ajuste = carregarMiniIaRota().ajustar(MedidasRota(
+  var iaRota = carregarMiniIaRota()
+  let custoAntes = custoRota(inicio, result)
+  let medidas = MedidasRota(
     numParadas: itens.len,
     fracaoSemCoordenada: if itens.len > 0:
                            semCoord.float / itens.len.float
                          else: 0.0,
     distanciaMediaKm: if itens.len > 0:
-                        custoRota(inicio, result) / itens.len.float
-                      else: 0.0))
+                        custoAntes / itens.len.float
+                      else: 0.0)
+  let ajuste = iaRota.ajustar(medidas)
   doisOpt(inicio, result, ajuste.voltasOtimizacao)
+  # Sinal real: a otimizacao encurtou a rota. So medidas
+  # normalizadas no log, nenhum endereco; no JS e no-op.
+  iaRota.aprender(medidas, saida = 0,
+                  funcionou = custoRota(inicio, result) < custoAntes)
 
 proc ehPrioritaria*(p: Parada, codigosPrioritarios: seq[string]): bool =
   ## Configurável: código completo, prefixo do código (ex. AE, BW) ou AR.
