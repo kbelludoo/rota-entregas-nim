@@ -1,4 +1,5 @@
 import std/[strutils, math, sequtils]
+import mini_ia
 
 ## Nenhum endereço de base fica no código: o lugar de início/fim é
 ## preenchido pelo usuário e salvo só no aparelho dele.
@@ -301,11 +302,12 @@ proc custoRota*(inicio: Parada, paradas: seq[Parada]): float =
     atual = p
   result += distanciaKm(atual, inicio)
 
-proc doisOpt(inicio: Parada, rota: var seq[Parada]) =
+proc doisOpt(inicio: Parada, rota: var seq[Parada],
+             voltasMax = 30) =
   if rota.len < 4: return
   var melhorou = true
   var voltas = 0
-  while melhorou and voltas < 30:
+  while melhorou and voltas < voltasMax:
     melhorou = false
     inc voltas
     for i in 0..<rota.len-1:
@@ -333,7 +335,20 @@ proc ordenarTrecho(inicio: Parada, itens: seq[Parada]): seq[Parada] =
     atual = restantes[melhor]
     result.add atual
     restantes.delete(melhor)
-  doisOpt(inicio, result)
+  # Mini IA especialista ajusta as voltas de otimizacao dentro
+  # de 10..60 (padrao atual 30); prioridade nao muda aqui.
+  var semCoord = 0
+  for p in itens:
+    if not p.temCoord: inc semCoord
+  let ajuste = carregarMiniIaRota().ajustar(MedidasRota(
+    numParadas: itens.len,
+    fracaoSemCoordenada: if itens.len > 0:
+                           semCoord.float / itens.len.float
+                         else: 0.0,
+    distanciaMediaKm: if itens.len > 0:
+                        custoRota(inicio, result) / itens.len.float
+                      else: 0.0))
+  doisOpt(inicio, result, ajuste.voltasOtimizacao)
 
 proc ehPrioritaria*(p: Parada, codigosPrioritarios: seq[string]): bool =
   ## Configurável: código completo, prefixo do código (ex. AE, BW) ou AR.
