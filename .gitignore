@@ -2,3 +2,4 @@
 /tests/test_rota
 nimcache/
 *.exe
+mini_ia.log
