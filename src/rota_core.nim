@@ -7,6 +7,7 @@ import mini_ia
 type
   Parada* = object
     codigo*: string
+    chaveLinha: string ## LOEC + Ordem Tms, somente quando ambos legíveis
     endereco*: string
     cidade*: string ## lida do próprio endereço/foto; nunca cidade fixa assumida
     prazo*: string ## data escrita na lista, quando houver
@@ -146,6 +147,22 @@ proc ordemNaLinha(linha: string): string =
     if t.len > 0 and t.allIt(it.isDigit()): return t
   ""
 
+proc chaveLinhaLoec(linha: string): string =
+  ## Identidade de linha na lista, não apenas o endereço. Exige LOEC de
+  ## 13 dígitos e ordem legível; se ambígua, não inventa identificador.
+  let ordem = ordemNaLinha(linha)
+  let posOrdem = linha.toLowerAscii().find("ordem")
+  if ordem.len == 0 or posOrdem < 0: return ""
+  var candidatos: seq[string]
+  var digits = ""
+  for c in linha[0..<posOrdem] & " ":
+    if c.isDigit(): digits.add c
+    else:
+      if digits.len == 13: candidatos.add digits
+      digits = ""
+  if candidatos.len == 1: return candidatos[0] & ":" & ordem
+  ""
+
 proc ehLinhaLoec(linha: string): bool =
   let baixo = linha.toLowerAscii()
   ("loec" in baixo or "lofc" in baixo or "l0ec" in baixo or
@@ -204,6 +221,8 @@ proc extrairBlocosCorreio(texto: string): seq[Parada] =
         fechar(); atual = Parada(caixa: true); temAtual = true
       elif not temAtual:
         atual = Parada(caixa: true); temAtual = true
+      let chave = chaveLinhaLoec(linha)
+      if chave.len > 0: atual.chaveLinha = chave
       if atual.codigo.len == 0 and ordem.len > 0:
         atual.codigo = "CONFERIR CÓDIGO (ordem " & ordem & ")"
       continue
@@ -251,9 +270,9 @@ proc lerParadas(texto: string): seq[Parada] =
                         cidade: extrairCidade(endereco), caixa: caixa)
 
 proc extrairParadas*(texto: string): seq[Parada] =
-  ## Deduplica telas sobrepostas: mesmo código completo ou mesmo endereço
-  ## normalizado. Dois pacotes na mesma casa (códigos completos diferentes)
-  ## não juntam; número diferente também não.
+  ## Deduplica telas sobrepostas, preservando diferentes linhas de uma
+  ## lista LOEC mesmo quando um código está ilegível. O endereço sozinho
+  ## continua sendo um fallback para OCR sem identidade legível.
   for p in lerParadas(texto):
     let endereco = p.endereco.toLowerAscii().replace(',', ' ').replace('.', ' ').
       splitWhitespace().join(" ")
@@ -265,14 +284,18 @@ proc extrairParadas*(texto: string): seq[Parada] =
       let endQ = q.endereco.toLowerAscii().replace(',', ' ').replace('.', ' ').
         splitWhitespace().join(" ")
       if completo and codQ == codigo: i = j; break
-      if endereco.len > 0 and endQ == endereco and
-         not (completo and ehCodigoCorreio(codQ) and codQ != codigo):
+      if completo and ehCodigoCorreio(codQ) and codQ != codigo: continue
+      if p.chaveLinha.len > 0 and q.chaveLinha.len > 0:
+        if p.chaveLinha == q.chaveLinha: i = j; break
+        continue # endereços iguais não identificam pacotes distintos
+      if endereco.len > 0 and endQ == endereco:
         i = j; break
     if i < 0:
       result.add p
     else:
       if completo and not ehCodigoCorreio(normalizarCodigo(result[i].codigo)):
         result[i].codigo = p.codigo
+      if result[i].chaveLinha.len == 0: result[i].chaveLinha = p.chaveLinha
       result[i].ar = result[i].ar or p.ar
       if result[i].prazo.len == 0: result[i].prazo = p.prazo
 

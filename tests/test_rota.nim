@@ -124,3 +124,26 @@ suite "rota entregas":
       "AA111111111BR\nRua Modelo, 100, Cidade Teste - MG\n" &
       "BW222222222BR\nRua Modelo, 100, Cidade Teste - MG")
     check r.len == 2
+
+  test "dois pacotes no mesmo endereco com ordens distintas e codigo faltando":
+    let a = "AA111111111BR\nLOEC: 1234567890123, Ordem Tms: 1\n" &
+      "Rua Modelo, 100, Cidade Teste - MG\n"
+    let b = "LOEC: 1234567890123, Ordem Tms: 2\n" &
+      "Rua Modelo, 100, Cidade Teste - MG\n"
+    let r = extrairParadas(a & b & a & b)
+    check r.len == 2
+    if r.len == 2:
+      check r[0].codigo == "AA111111111BR"
+      check "ordem 2" in r[1].codigo
+  test "ordem igual em LOECs distintos nao funde pacotes sem codigo":
+    let a = "LOEC: 1234567890123, Ordem Tms: 1\nRua Modelo, 100, Cidade Teste - MG\n"
+    let b = "LOEC: 1234567890124, Ordem Tms: 1\nRua Modelo, 100, Cidade Teste - MG\n"
+    check extrairParadas(a & b & a).len == 2
+  test "sobreposicao da mesma ordem completa codigo e dados":
+    let a = "LOEC: 1234567890123, Ordem Tms: 1\nAR\nRua Modelo, 100, Cidade Teste - MG\n"
+    let b = "AA111111111BR\nLOEC: 1234567890123, Ordem Tms: 1\nRua Modelo, 100, Cidade Teste - MG\nPrazo: 01/01/2027\n"
+    let r = extrairParadas(a & b)
+    check r.len == 1
+    if r.len == 1:
+      check r[0].codigo == "AA111111111BR" and r[0].ar
+      check r[0].prazo == "01/01/2027"
