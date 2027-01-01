@@ -197,7 +197,8 @@ proc registrarObservacaoRota*(m: MedidasRota, prioritario: bool,
     "priority_group": prioritario, "all_coordinates": valido,
     "distance_feature": (if valido: %clamp(m.distanciaMediaKm / 10, 0.0, 1.0) else: newJNull()),
     "cap": cap, "passes": voltas, "action_applied": voltas > 0,
-    "cost_ratio": ratio, "reward": newJNull()
+    "cost_ratio": ratio, "cost_objective": (if valido: %"fixed_adjacent_endpoints" else: newJNull()),
+    "reward": newJNull()
   }
   let linha = $evento & "\n"
   when defined(js):

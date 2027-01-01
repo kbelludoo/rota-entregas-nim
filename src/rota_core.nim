@@ -318,14 +318,17 @@ proc escolherMaisPerto*(referencia: Parada, candidatos: seq[Parada]): Parada =
       melhor = d
       result = c
 
-proc custoRota*(inicio: Parada, paradas: seq[Parada]): float =
+proc custoTrecho(inicio, fim: Parada, paradas: seq[Parada]): float =
   var atual = inicio
   for p in paradas:
     result += distanciaKm(atual, p)
     atual = p
-  result += distanciaKm(atual, inicio)
+  result += distanciaKm(atual, fim)
 
-proc doisOpt(inicio: Parada, rota: var seq[Parada],
+proc custoRota*(inicio: Parada, paradas: seq[Parada]): float =
+  custoTrecho(inicio, inicio, paradas)
+
+proc doisOpt(inicio, fim: Parada, rota: var seq[Parada],
              voltasMax = 30): int =
   if rota.len < 4: return 0
   var melhorou = true
@@ -339,13 +342,12 @@ proc doisOpt(inicio: Parada, rota: var seq[Parada],
         var a = i; var b = j
         while a < b:
           swap(candidata[a], candidata[b]); inc a; dec b
-        if custoRota(inicio, candidata) + 1e-9 < custoRota(inicio, rota):
+        if custoTrecho(inicio, fim, candidata) + 1e-9 < custoTrecho(inicio, fim, rota):
           rota = candidata
           melhorou = true
   result = voltas
 
-proc ordenarTrecho(inicio: Parada, itens: seq[Parada],
-                   prioritario: bool): seq[Parada] =
+proc vizinhoMaisProximo(inicio: Parada, itens: seq[Parada]): seq[Parada] =
   if itens.len == 0: return
   var restantes = itens
   var atual = inicio
@@ -361,31 +363,34 @@ proc ordenarTrecho(inicio: Parada, itens: seq[Parada],
     atual = restantes[melhor]
     result.add atual
     restantes.delete(melhor)
-  # Mini IA especialista ajusta as voltas de otimizacao dentro
-  # de 10..60 (padrao atual 30); prioridade nao muda aqui.
-  proc coordValida(p: Parada): bool =
-    p.temCoord and p.lat >= -90 and p.lat <= 90 and
-      p.lon >= -180 and p.lon <= 180
+proc coordValida(p: Parada): bool =
+  p.temCoord and p.lat >= -90 and p.lat <= 90 and
+    p.lon >= -180 and p.lon <= 180
+
+proc otimizarTrecho(inicio, fim: Parada, rota: var seq[Parada],
+                    prioritario, rotaCompleta: bool) =
+  if rota.len == 0: return
+  # Prioridade continua sendo um limite fixo entre os grupos.
+  # O custo local usa as duas extremidades reais desse passo da rota.
   var semCoord = 0
-  for p in itens:
+  for p in rota:
     if not coordValida(p): inc semCoord
   let iaRota = novaMiniIaRota()
-  let custoAntes = custoRota(inicio, result)
-  let coordsValidas = coordValida(inicio) and semCoord == 0 and
+  let custoAntes = custoTrecho(inicio, fim, rota)
+  let coordsValidas = coordValida(inicio) and
+    coordValida(fim) and semCoord == 0 and
     custoAntes.classify notin {fcNan, fcInf, fcNegInf}
   let medidas = MedidasRota(
-    numParadas: itens.len,
-    fracaoSemCoordenada: if itens.len > 0:
-                           semCoord.float / itens.len.float
-                         else: 0.0,
+    numParadas: rota.len,
+    fracaoSemCoordenada: semCoord.float / rota.len.float,
     distanciaMediaKm: if coordsValidas:
-                        custoAntes / itens.len.float
+                        custoAntes / rota.len.float
                       else: 0.0)
   let ajuste = iaRota.ajustar(medidas)
-  let voltas = doisOpt(inicio, result, ajuste.voltasOtimizacao)
-  let custoDepois = custoRota(inicio, result)
+  let voltas = doisOpt(inicio, fim, rota, ajuste.voltasOtimizacao)
+  let custoDepois = custoTrecho(inicio, fim, rota)
   registrarObservacaoRota(medidas, prioritario, ajuste.voltasOtimizacao,
-    voltas, coordsValidas, custoAntes, custoDepois)
+    voltas, rotaCompleta and coordsValidas, custoAntes, custoDepois)
 
 proc ehPrioritaria*(p: Parada, codigosPrioritarios: seq[string]): bool =
   ## Configurável: código completo, prefixo do código (ex. AE, BW) ou AR.
@@ -405,6 +410,23 @@ proc ordenarRota*(inicio: Parada, paradas: seq[Parada], codigosPrioritarios: seq
   for p in paradas:
     if ehPrioritaria(p, codigosPrioritarios): primeiros.add p
     else: demais.add p
-  result = ordenarTrecho(inicio, primeiros, true)
-  let partidaSegundo = if result.len > 0: result[^1] else: inicio
-  result.add ordenarTrecho(partidaSegundo, demais, false)
+  let completa = coordValida(inicio) and paradas.allIt(coordValida(it))
+  var primeiraRota = vizinhoMaisProximo(inicio, primeiros)
+  if completa:
+    # Cria a rota inteira antes de otimizar. Trocar um trecho usa as
+    # extremidades adjacentes fixas, nunca um retorno artificial.
+    let partidaSegundo = if primeiraRota.len > 0: primeiraRota[^1] else: inicio
+    var segundaRota = vizinhoMaisProximo(partidaSegundo, demais)
+    let fimPrimeiro = if segundaRota.len > 0: segundaRota[0] else: inicio
+    otimizarTrecho(inicio, fimPrimeiro, primeiraRota, true, true)
+    let inicioSegundo = if primeiraRota.len > 0: primeiraRota[^1] else: inicio
+    otimizarTrecho(inicioSegundo, inicio, segundaRota, false, true)
+    result = primeiraRota & segundaRota
+  else:
+    # Sem coordenadas completas, preserva o algoritmo anterior. Esses
+    # custos parciais não são uma observação de qualidade de rota.
+    otimizarTrecho(inicio, inicio, primeiraRota, true, false)
+    let partidaSegundo = if primeiraRota.len > 0: primeiraRota[^1] else: inicio
+    var segundaRota = vizinhoMaisProximo(partidaSegundo, demais)
+    otimizarTrecho(partidaSegundo, partidaSegundo, segundaRota, false, false)
+    result = primeiraRota & segundaRota

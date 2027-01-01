@@ -38,6 +38,8 @@ PORT=8090 ./rota-entregas
 nim c -r tests/test_rota.nim
 nim c -r tests/test_mini_ia.nim
 node tests/test_observation_browser.cjs
+nim c -r tests/test_endpoints.nim
+node tests/test_endpoints_browser.cjs
 ```
 
 ## Limitações honestas
@@ -54,7 +56,11 @@ JSONL schema 1 (também no JavaScript da página pública). O log inclui apenas
 tempo, quantidade de paradas, fração sem coordenada, grupo de prioridade,
 distância média normalizada quando válida, teto proposto, voltas efetivamente
 executadas e razão do custo depois/antes quando calculável. A distância é uma
-estimativa em linha reta do trecho, não medição do trajeto real. Sem coordenadas
+estimativa em linha reta do trecho, não medição do trajeto real. Com todas as
+coordenadas, a otimização usa as extremidades adjacentes reais a cada passo: a
+última parada prioritária é ligada às demais e o fim é a base original. A razão
+mede a mudança condicional desse trecho, não o efeito de outro teto. O campo
+`cost_objective=fixed_adjacent_endpoints` distingue esse custo do legado. Sem coordenadas
 completas a razão não é registrada; trechos pequenos sem 2-opt não são ações
 aplicadas. A prioridade continua definida pelo usuário.
 
@@ -71,3 +77,9 @@ O log legado `mini_ia.log` fica intacto; o caminho real usa pesos padrão.
 A API de aprendizado explícito continua disponível para experimentos rotulados.
 A pausa de geocodificação e o peso de prazo não são aplicados pela mini IA.
 O servidor local de HTML embutido mantém a implementação antiga, sem essa coleta.
+
+O teste de regressão usa apenas coordenadas sintéticas: no caso com uma
+prioridade e quatro entregas, a estimativa do núcleo cai de 29,97 km para
+24,22 km, igual à enumeração das 24 ordens possíveis nesse caso. Outros 48
+casos verificam as restrições e que o custo não supera a semente gulosa.
+Não é garantia de ótimo global nem de distância real na rua.
