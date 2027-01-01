@@ -36,6 +36,10 @@ PORT=8090 ./rota-entregas
 ## Testes
 ```sh
 nim c -r tests/test_rota.nim
+nim c -r tests/test_mini_ia.nim
+node tests/test_observation_browser.cjs
+nim c -r tests/test_endpoints.nim
+node tests/test_endpoints_browser.cjs
 ```
 
 ## Limitações honestas
@@ -47,6 +51,35 @@ nim c -r tests/test_rota.nim
 
 `src/mini_ia.nim` é uma mini IA que entende somente deste programa de rota: não conversa, não guarda endereço nenhum e não decide prioridade (prioridade continua sendo só o que o usuário escreve). A partir de número de paradas, fração sem coordenada, fração prioritária e distância média, ela ajusta as voltas de otimização da ordem (limite 10–60; padrão atual 30), a pausa entre buscas de endereço (limite 1.100–2.000 ms, nunca abaixo dos 1.100 ms) e o peso de prazo (0–100%). Pesos ternários -1/0/+1 empacotados 5 por byte; sem dados, mantém o padrão atual.
 
-Log persistente: ao aprender, a mini IA anexa uma linha legível em `mini_ia.log` (`ts=<epoch> entradas=<csv normalizado> ajuste=<saída> resultado=bom|ruim pesos=<hex ternário>`), para IA ou programador ler depois; ao abrir, ela relê o log e retoma os pesos da última linha válida, sem perder o que coletou ao reiniciar. Para zerar o aprendizado, apague o `mini_ia.log` (ausente ou corrompido = pesos iniciais, sem erro). O log guarda só medidas normalizadas, nenhum endereço. Aprendizado ligado no núcleo Nim: cada otimização registra se encurtou a rota; no navegador (JS) o log continua no-op e o site não foi republicado.
+**Coleta real:** cada trecho não vazio da ordenação Nim gera uma observação
+JSONL schema 1 (também no JavaScript da página pública). O log inclui apenas
+tempo, quantidade de paradas, fração sem coordenada, grupo de prioridade,
+distância média normalizada quando válida, teto proposto, voltas efetivamente
+executadas e razão do custo depois/antes quando calculável. A distância é uma
+estimativa em linha reta do trecho, não medição do trajeto real. Com todas as
+coordenadas, a otimização usa as extremidades adjacentes reais a cada passo: a
+última parada prioritária é ligada às demais e o fim é a base original. A razão
+mede a mudança condicional desse trecho, não o efeito de outro teto. O campo
+`cost_objective=fixed_adjacent_endpoints` distingue esse custo do legado. Sem coordenadas
+completas a razão não é registrada; trechos pequenos sem 2-opt não são ações
+aplicadas. A prioridade continua definida pelo usuário.
 
+No navegador, o log fica no armazenamento local do aparelho (até 256 KiB,
+sem envio automático), e o botão **Baixar log técnico da mini IA** exporta
+JSONL. No núcleo nativo, escreve `mini_ia.observations.jsonl` no diretório de
+trabalho, até 16 MiB. Não guarda endereços, IDs de entregas, fotos, horários
+de prazo ou coordenadas; falhas de armazenamento não impedem a ordenação.
+Limite atingido preserva histórico; use um único processo/aba por log.
 
+Encurtar uma rota frente ao vizinho mais próximo não prova que o teto de voltas
+venceu outro teto. Por isso `reward=null` e não se treinam pesos automaticamente.
+O log legado `mini_ia.log` fica intacto; o caminho real usa pesos padrão.
+A API de aprendizado explícito continua disponível para experimentos rotulados.
+A pausa de geocodificação e o peso de prazo não são aplicados pela mini IA.
+O servidor local de HTML embutido mantém a implementação antiga, sem essa coleta.
+
+O teste de regressão usa apenas coordenadas sintéticas: no caso com uma
+prioridade e quatro entregas, a estimativa do núcleo cai de 29,97 km para
+24,22 km, igual à enumeração das 24 ordens possíveis nesse caso. Outros 48
+casos verificam as restrições e que o custo não supera a semente gulosa.
+Não é garantia de ótimo global nem de distância real na rua.

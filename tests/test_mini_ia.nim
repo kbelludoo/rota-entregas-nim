@@ -1,4 +1,4 @@
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, json, tempfiles]
 import ../src/mini_ia
 import ../src/rota_core
 
@@ -55,20 +55,54 @@ suite "mini IA rota":
     writeFile(log, conteudo & "linha corrompida pesos=zz\n")
     check carregarMiniIaRota(log).pesos == ia.pesos
     removeFile(log)
-  test "loop ligado: ordenarRota grava log no nucleo Nim":
-    let dir = getTempDir() / "mini_ia_loop_rota"
-    createDir(dir)
-    removeFile(dir / "mini_ia.log")
+  test "loop ligado: ordenarRota grava observacao sem recompensa":
+    let dir = createTempDir("mini_ia_loop_rota-", "")
     let cwd = getCurrentDir()
     setCurrentDir(dir)
-    let base = Parada(codigo: "BASE", lat: 0, lon: 0, temCoord: true)
+    defer:
+      setCurrentDir(cwd)
+      removeDir(dir)
+    let base = Parada(codigo: "PRIVATE", lat: 0, lon: 0, temCoord: true)
     var paradas: seq[Parada]
     for i in 1 .. 12:
-      paradas.add(Parada(codigo: "P" & $i,
+      paradas.add(Parada(codigo: "P" & $i, endereco: "PRIVATE-ADDRESS",
         lat: float(i mod 3) * 0.05, lon: float(i) * 0.02, temCoord: true))
     let r = ordenarRota(base, paradas, @[])
-    setCurrentDir(cwd)
     check r.len == 12
-    check fileExists(dir / "mini_ia.log")
-    check readFile(dir / "mini_ia.log").contains("ajuste=0")
-    removeFile(dir / "mini_ia.log")
+    check not fileExists("mini_ia.log")
+    let text = readFile(LogObservacoesRota)
+    let event = parseJson(text.strip)
+    check event["schema"].getInt == 1
+    check event["action_applied"].getBool
+    check event["passes"].getInt <= event["cap"].getInt
+    check event["reward"].kind == JNull
+    check event["cost_ratio"].getFloat <= 1.00000001
+    check "PRIVATE" notin text
+
+  test "trecho pequeno e coordenada ausente nao rotulados":
+    let dir = createTempDir("mini_ia_short_rota-", "")
+    let cwd = getCurrentDir()
+    setCurrentDir(dir)
+    defer:
+      setCurrentDir(cwd)
+      removeDir(dir)
+    let base = Parada(lat: 0, lon: 0, temCoord: true)
+    discard ordenarRota(base, @[Parada(codigo: "P1")], @[])
+    let obs = parseJson(readFile(LogObservacoesRota).strip)
+    check not obs["action_applied"].getBool
+    check not obs["all_coordinates"].getBool
+    check obs["cost_ratio"].kind == JNull
+    check obs["distance_feature"].kind == JNull
+    check obs["reward"].kind == JNull
+
+  test "log cheio preserva rota e historico":
+    let dir = createTempDir("mini_ia_cap_rota-", "")
+    let cwd = getCurrentDir()
+    setCurrentDir(dir)
+    defer:
+      setCurrentDir(cwd)
+      removeDir(dir)
+    writeFile(LogObservacoesRota, repeat("x", 16 * 1024 * 1024))
+    check ordenarRota(Parada(temCoord:true),
+      @[Parada(codigo:"P1", temCoord:true)], @[]).len == 1
+    check getFileSize(LogObservacoesRota) == 16 * 1024 * 1024

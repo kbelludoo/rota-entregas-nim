@@ -6,7 +6,7 @@
 ## fracao sem coordenada, fracao prioritaria e distancia media,
 ## dentro de limite com numero. Pesos ternarios -1/0/+1
 ## (1,58 bit), empacotados 5 por byte.
-import std/math
+import std/[math, json]
 when not defined(js):
   import std/[os, strutils, times]
 
@@ -164,4 +164,54 @@ else:
             result.pesos[s][e] = pesos[k]
             inc k
     except CatchableError:
+      discard
+
+
+const LogObservacoesRota* = "mini_ia.observations.jsonl"
+
+when defined(js):
+  proc epochJs(): float {.importjs: "(Date.now()/1000)".}
+  proc appendBrowser(line: cstring) {.importjs: """(function(line) {
+    try {
+      const key = 'rota-mini-ia-observations-v1';
+      const old = localStorage.getItem(key) || '';
+      if (old.length + line.length <= 262144) localStorage.setItem(key, old + line);
+    } catch (err) {}
+  })(#)""".}
+else:
+  proc epochJs(): float = epochTime()
+
+proc registrarObservacaoRota*(m: MedidasRota, prioritario: bool,
+    cap, voltas: int, coordsValidas: bool, custoAntes, custoDepois: float) =
+  ## Distancia relativa do trecho estimado, nao desempenho em transito.
+  ## O resultado nao prova que o cap selecionado venceu outro cap.
+  if m.numParadas == 0: return
+  let valido = coordsValidas and
+    custoAntes.classify notin {fcNan, fcInf, fcNegInf} and
+    custoDepois.classify notin {fcNan, fcInf, fcNegInf}
+  let ratio = if valido and custoAntes > 0: %(custoDepois / custoAntes)
+              else: newJNull()
+  let evento = %*{
+    "schema": 1, "project": "rota-entregas-nim", "event": "optimization_observation",
+    "ts": epochJs(), "stops": m.numParadas, "missing_fraction": m.fracaoSemCoordenada,
+    "priority_group": prioritario, "all_coordinates": valido,
+    "distance_feature": (if valido: %clamp(m.distanciaMediaKm / 10, 0.0, 1.0) else: newJNull()),
+    "cap": cap, "passes": voltas, "action_applied": voltas > 0,
+    "cost_ratio": ratio, "cost_objective": (if valido: %"fixed_adjacent_endpoints" else: newJNull()),
+    "reward": newJNull()
+  }
+  let linha = $evento & "\n"
+  when defined(js):
+    appendBrowser(cstring(linha))
+  else:
+    const limite = 16 * 1024 * 1024
+    try:
+      if symlinkExists(LogObservacoesRota) or dirExists(LogObservacoesRota): return
+      let size = if fileExists(LogObservacoesRota): getFileSize(LogObservacoesRota) else: 0
+      if size > limite - linha.len: return
+      var f: File
+      if open(f, LogObservacoesRota, fmAppend):
+        defer: f.close()
+        f.write(linha)
+    except IOError, OSError:
       discard
