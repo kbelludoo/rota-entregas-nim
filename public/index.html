@@ -37,6 +37,7 @@ input.oculto{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pa
 <label for="lista">Lista lida — confira e corrija antes de montar</label>
 <textarea id="lista" rows="10" placeholder="Cole a lista em blocos ou código - endereço, uma entrega por linha"></textarea>
 <button id="montar">Montar rota</button><p id="status" class="muted" role="status"></p><div id="resultado"></div>
+<button class="sec" id="exportarMiniIA" type="button">Baixar log técnico da mini IA</button>
 </main>
 <script src="app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -136,5 +137,14 @@ $('montar').onclick=async()=>{const baseTxt=$('base').value.trim();if(!baseTxt)r
   html+=`<div class="card"><b>Fim: voltar para ${esc(baseTxt)}</b><br><span class="muted">Volta ≈ ${out.voltaKm.toFixed(1)} km · total estimado em linha reta: ${out.totalKm.toFixed(1)} km</span></div>`;
   $('resultado').innerHTML=html;$('status').textContent='Rota pronta: '+out.rota.length+' paradas, termina onde começou.';
  }catch(e){$('status').textContent='Falhou localizar endereços. Confira a internet e tente de novo.'}};
+$('exportarMiniIA').onclick=()=>{
+ try{
+  const log=localStorage.getItem('rota-mini-ia-observations-v1')||'';
+  if(!log)return alert('Ainda não há observações da rota neste aparelho.');
+  const url=URL.createObjectURL(new Blob([log],{type:'application/x-ndjson'}));
+  const a=document.createElement('a');a.href=url;a.download='mini_ia.observations.jsonl';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }catch(e){alert('Não foi possível exportar o log local.')}
+};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
