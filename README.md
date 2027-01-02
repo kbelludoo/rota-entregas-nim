@@ -7,7 +7,7 @@ Programa para entregador usar pelo celular por link, sem instalar aplicativo.
 ## Como usa
 1. Informe o lugar de início; a rota termina no mesmo lugar. O campo fica salvo só no celular do usuário — nenhum endereço de base fica no código ou neste repositório.
 2. Informe a prioridade separada por vírgula, quando souber: `AR`, começo do código (ex. `AE`, `BW`) ou código completo. Nada é prioridade por padrão.
-3. Toque em **📷 Tirar foto** para abrir a câmera ou **🖼️ Escolher da galeria** para mandar várias telas de uma vez (os botões são separados porque no Android um campo só com seleção múltipla esconde a câmera; as fotos se acumulam com prévia e dá para tirar uma a uma ou limpar). Ou cole o texto. O formato real em blocos é reconhecido: código, `LOEC`/`Ordem Tms`, `AR` opcional, endereço e `Prazo`. Também aceita `CODIGO - endereço`, uma entrega por linha.
+3. Toque em **📷 Tirar foto** para abrir a câmera ou **🖼️ Escolher da galeria** para mandar várias telas de uma vez (os botões são separados porque no Android um campo só com seleção múltipla esconde a câmera; as fotos se acumulam com prévia e dá para tirar uma a uma ou limpar). Ou cole o texto. O formato real em blocos é reconhecido: código, `LOEC`/`Ordem Tms`, `AR` opcional, endereço e `Prazo`. Também aceita `CODIGO - endereço`, uma entrega por linha; códigos diferentes no mesmo endereço são preservados como entregas distintas.
 4. Confira o texto lido da foto (o programa diz quantas entregas reconheceu) e toque em **Montar rota**.
 5. Abra cada parada no mapa pelo botão da lista ordenada.
 
@@ -40,6 +40,7 @@ nim c -r tests/test_mini_ia.nim
 node tests/test_observation_browser.cjs
 nim c -r tests/test_endpoints.nim
 node tests/test_endpoints_browser.cjs
+node tests/test_line_codes_browser.cjs
 ```
 
 ## Limitações honestas

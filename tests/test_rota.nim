@@ -147,3 +147,16 @@ suite "rota entregas":
     if r.len == 1:
       check r[0].codigo == "AA111111111BR" and r[0].ar
       check r[0].prazo == "01/01/2027"
+
+  test "codigos explicitos diferentes na mesma casa nao devem fundir":
+    let a = "A1 - Rua Modelo, 100, Cidade Teste - MG\n"
+    let b = "B2 - Rua Modelo, 100, Cidade Teste - MG\n"
+    let r = extrairParadas(a & b & a & b)
+    check r.len == 2
+    if r.len == 2:
+      check r[0].codigo == "A1"
+      check r[1].codigo == "B2"
+  test "codigo explicito normalizado permite deduplicar a mesma linha":
+    let a = "a-1 - Rua Modelo, 100, Cidade Teste - MG\n"
+    let b = "A1 - Rua Modelo, 100, Cidade Teste - MG\n"
+    check extrairParadas(a & b).len == 1

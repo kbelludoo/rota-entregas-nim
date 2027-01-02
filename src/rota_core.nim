@@ -8,6 +8,7 @@ type
   Parada* = object
     codigo*: string
     chaveLinha: string ## LOEC + Ordem Tms, somente quando ambos legíveis
+    codigoDeclarado: bool ## código explícito no formato CODIGO - endereço
     endereco*: string
     cidade*: string ## lida do próprio endereço/foto; nunca cidade fixa assumida
     prazo*: string ## data escrita na lista, quando houver
@@ -267,7 +268,8 @@ proc lerParadas(texto: string): seq[Parada] =
       # Entrega normalmente em caixa; só não é caixa se a lista disser envelope.
       let caixa = "envelope" notin endereco.toLowerAscii()
       result.add Parada(codigo: codigo, endereco: endereco,
-                        cidade: extrairCidade(endereco), caixa: caixa)
+                        cidade: extrairCidade(endereco), caixa: caixa,
+                        codigoDeclarado: true)
 
 proc extrairParadas*(texto: string): seq[Parada] =
   ## Deduplica telas sobrepostas, preservando diferentes linhas de uma
@@ -285,6 +287,9 @@ proc extrairParadas*(texto: string): seq[Parada] =
         splitWhitespace().join(" ")
       if completo and codQ == codigo: i = j; break
       if completo and ehCodigoCorreio(codQ) and codQ != codigo: continue
+      # Códigos declarados em linhas distintas identificam entregas
+      # distintas, mesmo que não tenham o formato postal de 13 caracteres.
+      if p.codigoDeclarado and q.codigoDeclarado and codigo != codQ: continue
       if p.chaveLinha.len > 0 and q.chaveLinha.len > 0:
         if p.chaveLinha == q.chaveLinha: i = j; break
         continue # endereços iguais não identificam pacotes distintos
